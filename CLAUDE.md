@@ -32,9 +32,9 @@ echo -e "d\nn" | bash build.sh
 
 ## リリースビルドと署名
 
-### 署名設定ファイル（gitignore済み）
-- `keystore.properties` - パスワード・エイリアス記載（コミット不可）
-- `android-stateless-pdf-viewer.jks` - キーストア本体（コミット不可）
+### 署名設定ファイル（`signing/` 配下、gitignore済み）
+- `signing/keystore.properties` - パスワード・エイリアス記載（コミット不可）
+- `signing/android-stateless-pdf-viewer.jks` - キーストア本体（コミット不可）
   - エイリアス: `my-key-alias`
   - `keystore.properties` の `storeFile` は rootProject 基準の相対パスで記載
 

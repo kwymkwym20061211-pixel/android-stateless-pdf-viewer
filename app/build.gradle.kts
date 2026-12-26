@@ -5,7 +5,7 @@ plugins {
 }
 
 val keystoreProperties = Properties().also { props ->
-    rootProject.file("keystore.properties").takeIf { it.exists() }
+    rootProject.file("signing/keystore.properties").takeIf { it.exists() }
         ?.inputStream()?.use { props.load(it) }
 }
 
