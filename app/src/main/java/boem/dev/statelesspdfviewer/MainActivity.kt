@@ -1,5 +1,8 @@
 package boem.dev.statelesspdfviewer
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -13,7 +16,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -34,6 +39,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var selection: SelectionController
     private lateinit var linkPopup: LinkPopup
     private var passwordDialog: AlertDialog? = null
+
+    // 選んだファイルの読み取り権限は永続化しない（ステートレス設計）
+    private val filePicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) openInDocumentTask(uri)
+        }
 
     /** 検索欄かページ欄が開いている間だけ有効 */
     private val closeBarOnBack = object : OnBackPressedCallback(false) {
@@ -166,12 +177,39 @@ class MainActivity : AppCompatActivity() {
         val uri = intent.data
         if (uri == null) {
             showError(getString(R.string.error_no_pdf))
+            showOpenFileButton()
             return
         }
         viewModel.open(uri)
         lifecycleScope.launch {
             viewModel.state.collect { render(it) }
         }
+    }
+
+    private fun showOpenFileButton() {
+        binding.openFileButton.visibility = View.VISIBLE
+        binding.openFileButton.setOnClickListener {
+            try {
+                filePicker.launch(arrayOf("application/pdf"))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, R.string.no_file_picker, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /**
+     * ファイルマネージャーから開いた場合と同じく、PDFごとのタスクで開く。
+     * この画面のままで開くと、同じPDFを外から開いたときにウィンドウが二重になる。
+     */
+    private fun openInDocumentTask(uri: Uri) {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .setAction(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/pdf")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        )
+        // ファイル未指定の画面はタスク一覧に残さない
+        finishAndRemoveTask()
     }
 
     private fun render(state: DocumentState) {

@@ -160,15 +160,32 @@
             android:visibility="gone" />
 
         <!-- エラー・未選択時のメッセージ -->
-        <TextView
-            android:id="@+id/errorText"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:gravity="center"
-            android:padding="24dp"
-            android:textSize="16sp"
-            android:textColor="?attr/colorOnSurface"
-            android:visibility="visible" />
+            android:orientation="vertical"
+            android:padding="24dp">
+
+            <TextView
+                android:id="@+id/errorText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:visibility="visible" />
+
+            <!-- ランチャーから起動した場合だけ表示する -->
+            <Button
+                android:id="@+id/openFileButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/open_file"
+                android:visibility="gone" />
+
+        </LinearLayout>
 
         <!-- リンクの確認表示（位置はコードで指定する） -->
         <TextView
