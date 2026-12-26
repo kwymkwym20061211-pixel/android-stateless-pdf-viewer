@@ -1,0 +1,33 @@
+#!/bin/sh
+# commit-msg - コミットメッセージの1行目を Conventional Commits 形式に限定する
+#
+#   <type>(<scope>)!: <subject>      ※ (<scope>) と ! は省略可
+#
+# type: feat fix docs style refactor perf test build ci chore revert
+# Merge / Revert / fixup! / squash! / amend! で始まる自動生成メッセージは対象外。
+# 有効化は dev-init.sh が行う。
+
+msg_file=$1
+# コメント行(#始まり)を除いた最初の行を件名とする
+subject=$(grep -v '^#' "$msg_file" | head -n 1)
+
+case $subject in
+    "Merge "*|"Revert "*|"fixup! "*|"squash! "*|"amend! "*) exit 0 ;;
+esac
+
+types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+if printf '%s\n' "$subject" | grep -Eq "^($types)(\([^()[:space:]]+\))?!?: .+"; then
+    exit 0
+fi
+
+cat >&2 <<MSG
+commit-msg: コミットメッセージが Conventional Commits 形式ではありません。
+
+  受け取った1行目: $subject
+
+  形式: <type>(<scope>): <subject>   (scope は省略可)
+  type: feat fix docs style refactor perf test build ci chore revert
+  例  : fix: ポップアップが閉じない
+        chore(.gitignore): tmp追加
+MSG
+exit 1
