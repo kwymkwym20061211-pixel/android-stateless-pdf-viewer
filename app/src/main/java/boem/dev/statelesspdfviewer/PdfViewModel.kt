@@ -1,0 +1,228 @@
+package boem.dev.statelesspdfviewer
+
+import android.app.Application
+import android.content.ContentResolver
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import kotlin.concurrent.thread
+
+sealed interface DocumentState {
+    data object Loading : DocumentState
+    data class PasswordRequired(val wrongPassword: Boolean) : DocumentState
+    data class Ready(val fileName: String) : DocumentState
+    data object Failed : DocumentState
+}
+
+/**
+ * 開いている PDF を保持する。画面回転で Activity が作り直されても、
+ * パスワードを再入力せずに済むようにメモリ上にだけ持つ（保存はしない）。
+ */
+class PdfViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val _state = MutableStateFlow<DocumentState>(DocumentState.Loading)
+    val state: StateFlow<DocumentState> = _state
+
+    /** PdfRenderer はスレッドセーフでないため、利用と close はこのロックで排他する */
+    val renderLock = Any()
+
+    @Volatile
+    var renderer: PdfRenderer? = null
+        private set
+
+    // PDFBox の文書もスレッドセーフでないため、以下はすべて textLock で排他する
+    private val textLock = Any()
+    private var textDocument: PDDocument? = null
+    private val pageTexts = HashMap<Int, PageText>()
+
+    /** テキスト抽出用にPDFを読み直す入力。暗号化PDFではメモリ上の復号結果を指す。 */
+    private var textSource: (() -> InputStream?)? = null
+
+    @Volatile
+    private var closed = false
+
+    private var uri: Uri? = null
+
+    init {
+        PDFBoxResourceLoader.init(application)
+    }
+
+    fun open(uri: Uri) {
+        if (this.uri != null) return
+        this.uri = uri
+        viewModelScope.launch {
+            _state.value = withContext(Dispatchers.IO) { openPlain(uri) }
+        }
+    }
+
+    fun submitPassword(password: String) {
+        val uri = uri ?: return
+        if (_state.value !is DocumentState.PasswordRequired) return
+        _state.value = DocumentState.Loading
+        viewModelScope.launch {
+            _state.value = withContext(Dispatchers.IO) { openEncrypted(uri, password) }
+        }
+    }
+
+    private fun openPlain(uri: Uri): DocumentState {
+        val resolver = getApplication<Application>().contentResolver
+        return try {
+            val descriptor = resolver.openFileDescriptor(uri, "r")
+                ?: return DocumentState.Failed
+            attach(descriptor) { resolver.openInputStream(uri) }
+            DocumentState.Ready(resolveFileName(uri))
+        } catch (_: SecurityException) {
+            // PdfRenderer はパスワードが必要な PDF で SecurityException を投げる。
+            // URI の権限が無い場合も同じ例外なので、読めるかどうかで区別する。
+            if (canRead(uri)) DocumentState.PasswordRequired(false) else DocumentState.Failed
+        } catch (_: Exception) {
+            DocumentState.Failed
+        }
+    }
+
+    private fun openEncrypted(uri: Uri, password: String): DocumentState {
+        val application = getApplication<Application>()
+        return try {
+            val decrypted = decrypt(uri, password)
+            val descriptor = openInMemoryFileDescriptor(application, decrypted)
+            attach(descriptor) { ByteArrayInputStream(decrypted) }
+            DocumentState.Ready(resolveFileName(uri))
+        } catch (_: InvalidPasswordException) {
+            DocumentState.PasswordRequired(true)
+        } catch (_: Exception) {
+            DocumentState.Failed
+        } catch (_: OutOfMemoryError) {
+            DocumentState.Failed
+        }
+    }
+
+    private fun decrypt(uri: Uri, password: String): ByteArray {
+        val input = getApplication<Application>().contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("openInputStream returned null")
+        return input.use { stream ->
+            PDDocument.load(stream, password).use { document ->
+                document.isAllSecurityToBeRemoved = true
+                ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+            }
+        }
+    }
+
+    private fun canRead(uri: Uri): Boolean = try {
+        getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.read() } != null
+    } catch (_: Exception) {
+        false
+    }
+
+    /** descriptor の所有権を引き取る。失敗した場合も閉じる。 */
+    private fun attach(descriptor: ParcelFileDescriptor, source: () -> InputStream?) {
+        val newRenderer = try {
+            PdfRenderer(descriptor)
+        } catch (e: Exception) {
+            descriptor.close()
+            throw e
+        }
+        synchronized(renderLock) {
+            if (closed) {
+                newRenderer.close()
+                return
+            }
+            renderer = newRenderer
+        }
+        synchronized(textLock) { textSource = source }
+    }
+
+    private fun resolveFileName(uri: Uri): String {
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+            getApplication<Application>().contentResolver
+                .query(uri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (index >= 0) return cursor.getString(index)
+                    }
+                }
+        }
+        return uri.lastPathSegment ?: "PDF"
+    }
+
+    // ──────── テキスト ────────
+
+    /** textLock を取得した状態で呼ぶこと */
+    private fun documentLocked(): PDDocument? {
+        if (closed) return null
+        textDocument?.let { return it }
+        return textSource?.invoke()?.use { PDDocument.load(it) }?.also { textDocument = it }
+    }
+
+    /** 抽出できない場合は null */
+    suspend fun pageText(pageIndex: Int): PageText? = withContext(Dispatchers.IO) {
+        try {
+            synchronized(textLock) {
+                pageTexts[pageIndex] ?: documentLocked()
+                    ?.let { extractPageText(it, pageIndex) }
+                    ?.also { pageTexts[pageIndex] = it }
+            }
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /** query を含むページの番号（0始まり） */
+    suspend fun search(query: String): List<Int> = withContext(Dispatchers.IO) {
+        try {
+            val lowerQuery = query.lowercase()
+            val stripper = PDFTextStripper()
+            val pageCount = synchronized(textLock) { documentLocked()?.numberOfPages } ?: 0
+            (0 until pageCount).filter { pageIndex ->
+                ensureActive()
+                // 検索中でも選択操作が割り込めるよう、ロックはページ単位で取る
+                synchronized(textLock) {
+                    val document = documentLocked() ?: return@synchronized false
+                    stripper.startPage = pageIndex + 1
+                    stripper.endPage = pageIndex + 1
+                    stripper.getText(document).lowercase().contains(lowerQuery)
+                }
+            }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        } catch (_: OutOfMemoryError) {
+            emptyList()
+        }
+    }
+
+    override fun onCleared() {
+        closed = true
+        // 描画・抽出の完了を待つ必要があるので、メインスレッドの外で閉じる
+        thread {
+            synchronized(renderLock) {
+                renderer?.close()
+                renderer = null
+            }
+            synchronized(textLock) {
+                textDocument?.close()
+                textDocument = null
+                textSource = null
+                pageTexts.clear()
+            }
+        }
+    }
+}

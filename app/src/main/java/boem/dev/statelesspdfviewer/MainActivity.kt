@@ -1,37 +1,45 @@
 package boem.dev.statelesspdfviewer
 
-import android.content.ContentResolver
-import android.graphics.pdf.PdfRenderer
-import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.os.ParcelFileDescriptor
-import android.provider.OpenableColumns
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.viewModels
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import boem.dev.statelesspdfviewer.databinding.ActivityMainBinding
-import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
-import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.text.PDFTextStripper
-import kotlinx.coroutines.Dispatchers
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
 
-    private var pdfRenderer: PdfRenderer? = null
-    private var fileDescriptor: ParcelFileDescriptor? = null
+    private val viewModel: PdfViewModel by viewModels()
     private lateinit var pageAdapter: PdfPageAdapter
+    private lateinit var selection: SelectionController
+    private var passwordDialog: AlertDialog? = null
+
+    /** 検索欄かページ欄が開いている間だけ有効 */
+    private val closeBarOnBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (binding.searchBar.visibility == View.VISIBLE) closeSearchBar()
+            if (binding.pageBar.visibility == View.VISIBLE) closePageBar()
+        }
+    }
 
     private var searchJob: Job? = null
     private var searchResults: List<Int> = emptyList()
@@ -46,8 +54,8 @@ class MainActivity : AppCompatActivity() {
 
         setSupportActionBar(binding.toolbar)
 
-        PDFBoxResourceLoader.init(applicationContext)
-
+        // 後から登録したものが優先されるので、テキスト選択の解除より先に登録する
+        onBackPressedDispatcher.addCallback(this, closeBarOnBack)
         setupRecyclerView()
         setupSearchBar()
         setupPageBar()
@@ -55,7 +63,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupRecyclerView() {
-        pageAdapter = PdfPageAdapter(lifecycleScope)
+        selection = createSelectionController()
+        pageAdapter = PdfPageAdapter(lifecycleScope, viewModel.renderLock, selection)
         binding.pdfRecyclerView.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = pageAdapter
@@ -63,6 +72,22 @@ class MainActivity : AppCompatActivity() {
             clipToPadding = false
             val bottomPad = resources.displayMetrics.heightPixels / 3
             setPadding(0, 0, 0, bottomPad)
+        }
+    }
+
+    private fun createSelectionController(): SelectionController {
+        val recyclerView = binding.pdfRecyclerView
+        // Android 15 以前は、戻るキーがフローティングメニューに届いて選択が解除される
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
+            return SelectionController(recyclerView, lifecycleScope, viewModel::pageText) {}
+        }
+        // Android 16 以降（targetSdk 36 以上）は戻るキーが届かないので、選択中はここで受ける
+        val clearOnBack = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = selection.clear()
+        }
+        onBackPressedDispatcher.addCallback(this, clearOnBack)
+        return SelectionController(recyclerView, lifecycleScope, viewModel::pageText) { hasSelection ->
+            clearOnBack.isEnabled = hasSelection
         }
     }
 
@@ -110,35 +135,71 @@ class MainActivity : AppCompatActivity() {
             showError(getString(R.string.error_no_pdf))
             return
         }
-
-        try {
-            fileDescriptor = contentResolver.openFileDescriptor(uri, "r")
-                ?: throw IllegalStateException("openFileDescriptor returned null")
-            pdfRenderer = PdfRenderer(fileDescriptor!!)
-
-            val pageCount = pdfRenderer!!.pageCount
-            pageAdapter.setRenderer(pdfRenderer!!)
-
-            supportActionBar?.title = resolveFileName(uri)
-            supportActionBar?.subtitle = getString(R.string.page_count_format, pageCount)
-
-            binding.pdfRecyclerView.visibility = View.VISIBLE
-            binding.errorText.visibility = View.GONE
-        } catch (e: Exception) {
-            showError(getString(R.string.error_open_failed))
+        viewModel.open(uri)
+        lifecycleScope.launch {
+            viewModel.state.collect { render(it) }
         }
     }
 
-    private fun resolveFileName(uri: Uri): String {
-        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
-            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) return cursor.getString(idx)
-                }
+    private fun render(state: DocumentState) {
+        passwordDialog?.dismiss()
+        passwordDialog = null
+        when (state) {
+            DocumentState.Loading -> showError(getString(R.string.loading))
+            is DocumentState.PasswordRequired -> {
+                showError(getString(R.string.password_required))
+                showPasswordDialog(state.wrongPassword)
             }
+            is DocumentState.Ready -> showDocument(state.fileName)
+            DocumentState.Failed -> showError(getString(R.string.error_open_failed))
         }
-        return uri.lastPathSegment ?: "PDF"
+    }
+
+    private fun showDocument(fileName: String) {
+        val renderer = viewModel.renderer ?: return
+        val pageCount = renderer.pageCount
+        pageAdapter.setRenderer(renderer)
+
+        supportActionBar?.title = fileName
+        supportActionBar?.subtitle = getString(R.string.page_count_format, pageCount)
+
+        binding.pdfRecyclerView.visibility = View.VISIBLE
+        binding.errorText.visibility = View.GONE
+    }
+
+    private fun showPasswordDialog(wrongPassword: Boolean) {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            setHint(R.string.password_hint)
+            // パスワードはどこにも残さない（状態保存と自動入力サービスの対象外にする）
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        val margin = (20 * resources.displayMetrics.density).toInt()
+        val container = FrameLayout(this).apply {
+            setPadding(margin, 0, margin, 0)
+            addView(input)
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.password_required)
+            .setMessage(if (wrongPassword) getString(R.string.password_wrong) else null)
+            .setView(container)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                viewModel.submitPassword(input.text.toString())
+            }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .create()
+        input.setOnEditorActionListener { _, _, _ ->
+            dialog.dismiss()
+            viewModel.submitPassword(input.text.toString())
+            true
+        }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
+        input.requestFocus()
+        passwordDialog = dialog
     }
 
     // ──────── メニュー ────────
@@ -156,8 +217,8 @@ class MainActivity : AppCompatActivity() {
         popup.menuInflater.inflate(R.menu.popup_menu, popup.menu)
         popup.setOnMenuItemClickListener { menuItem ->
             when (menuItem.itemId) {
-                R.id.menu_search -> { openSearchBar(); true }
-                R.id.menu_page -> { openPageBar(); true }
+                R.id.menu_search -> { toggleSearchBar(); true }
+                R.id.menu_page -> { togglePageBar(); true }
                 else -> false
             }
         }
@@ -167,15 +228,22 @@ class MainActivity : AppCompatActivity() {
 
     // ──────── 検索バー ────────
 
+    private fun toggleSearchBar() {
+        if (binding.searchBar.visibility == View.VISIBLE) closeSearchBar() else openSearchBar()
+    }
+
     private fun openSearchBar() {
         if (binding.pageBar.visibility == View.VISIBLE) closePageBar()
         binding.searchBar.visibility = View.VISIBLE
+        closeBarOnBack.isEnabled = true
         binding.searchInput.requestFocus()
         showKeyboard(binding.searchInput)
     }
 
     private fun closeSearchBar() {
+        searchJob?.cancel()
         binding.searchBar.visibility = View.GONE
+        closeBarOnBack.isEnabled = false
         binding.searchInput.text?.clear()
         clearSearchState()
         hideKeyboard()
@@ -183,9 +251,14 @@ class MainActivity : AppCompatActivity() {
 
     // ──────── ページナビゲーションバー ────────
 
+    private fun togglePageBar() {
+        if (binding.pageBar.visibility == View.VISIBLE) closePageBar() else openPageBar()
+    }
+
     private fun openPageBar() {
         if (binding.searchBar.visibility == View.VISIBLE) closeSearchBar()
         binding.pageBar.visibility = View.VISIBLE
+        closeBarOnBack.isEnabled = true
         val lm = binding.pdfRecyclerView.layoutManager as? LinearLayoutManager
         currentPage = lm?.findFirstVisibleItemPosition()?.coerceAtLeast(0) ?: 0
         refreshPageUI()
@@ -196,12 +269,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun closePageBar() {
         binding.pageBar.visibility = View.GONE
+        closeBarOnBack.isEnabled = false
         binding.pageInput.text?.clear()
         hideKeyboard()
     }
 
     private fun navigatePage(direction: Int) {
-        val pageCount = pdfRenderer?.pageCount ?: return
+        val pageCount = viewModel.renderer?.pageCount ?: return
         val lm = binding.pdfRecyclerView.layoutManager as? LinearLayoutManager ?: return
         currentPage = lm.findFirstVisibleItemPosition().coerceAtLeast(0)
         currentPage = (currentPage + direction).coerceIn(0, pageCount - 1)
@@ -210,7 +284,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun goToPage(input: String) {
-        val pageCount = pdfRenderer?.pageCount ?: return
+        val pageCount = viewModel.renderer?.pageCount ?: return
         val pageNumber = input.toIntOrNull() ?: return
         currentPage = (pageNumber - 1).coerceIn(0, pageCount - 1)
         scrollToPage(currentPage)
@@ -218,7 +292,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshPageUI() {
-        val pageCount = pdfRenderer?.pageCount ?: 0
+        val pageCount = viewModel.renderer?.pageCount ?: 0
         binding.pageCountText.text = getString(R.string.page_of_total, pageCount)
         binding.pageInput.setText((currentPage + 1).toString())
         binding.pageInput.setSelection(binding.pageInput.text?.length ?: 0)
@@ -234,15 +308,12 @@ class MainActivity : AppCompatActivity() {
 
         if (query.isBlank()) return
 
-        val uri = intent.data ?: return
         binding.searchResultCount.text = getString(R.string.searching)
         binding.prevButton.isEnabled = false
         binding.nextButton.isEnabled = false
 
         searchJob = lifecycleScope.launch {
-            val results = withContext(Dispatchers.IO) {
-                extractMatchingPages(uri, query)
-            }
+            val results = viewModel.search(query)
 
             searchResults = results
             currentResultIndex = if (results.isNotEmpty()) 0 else -1
@@ -251,24 +322,6 @@ class MainActivity : AppCompatActivity() {
             if (results.isNotEmpty()) {
                 scrollToPage(results[0])
             }
-        }
-    }
-
-    private fun extractMatchingPages(uri: Uri, query: String): List<Int> {
-        return try {
-            contentResolver.openInputStream(uri)?.use { stream ->
-                PDDocument.load(stream).use { doc ->
-                    val stripper = PDFTextStripper()
-                    val lowerQuery = query.lowercase()
-                    (0 until doc.numberOfPages).filter { pageIndex ->
-                        stripper.startPage = pageIndex + 1
-                        stripper.endPage = pageIndex + 1
-                        stripper.getText(doc).lowercase().contains(lowerQuery)
-                    }
-                }
-            } ?: emptyList()
-        } catch (_: Exception) {
-            emptyList()
         }
     }
 
@@ -333,12 +386,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        passwordDialog?.dismiss()
+        passwordDialog = null
         searchJob?.cancel()
+        selection.clear()
+        // PDF 本体は PdfViewModel.onCleared() で閉じる（画面回転では閉じない）
         pageAdapter.release()
-        pdfRenderer?.close()
-        pdfRenderer = null
-        fileDescriptor?.close()
-        fileDescriptor = null
         purgeAllCaches()
     }
 

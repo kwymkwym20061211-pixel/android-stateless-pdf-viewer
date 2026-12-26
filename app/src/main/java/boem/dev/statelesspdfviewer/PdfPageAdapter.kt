@@ -15,13 +15,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class PdfPageAdapter(
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    // PdfRenderer.openPage() はスレッドセーフでないため排他制御する
+    private val renderLock: Any,
+    private val selection: SelectionController
 ) : RecyclerView.Adapter<PdfPageAdapter.PageViewHolder>() {
 
     private var renderer: PdfRenderer? = null
-
-    // PdfRenderer.openPage() はスレッドセーフでないため排他制御する
-    private val renderLock = Any()
 
     fun setRenderer(renderer: PdfRenderer) {
         this.renderer = renderer
@@ -41,7 +41,12 @@ class PdfPageAdapter(
 
     override fun onBindViewHolder(holder: PageViewHolder, position: Int) {
         val r = renderer ?: return
-        holder.bind(r, position, renderLock, scope)
+        holder.bind(r, position, renderLock, scope, selection)
+    }
+
+    override fun onViewAttachedToWindow(holder: PageViewHolder) {
+        // 画面外に保持されていたビューは再バインドされないので、選択表示を更新する
+        holder.showSelection(selection)
     }
 
     override fun onViewRecycled(holder: PageViewHolder) {
@@ -55,8 +60,18 @@ class PdfPageAdapter(
         private var renderJob: Job? = null
         private var currentBitmap: Bitmap? = null
 
-        fun bind(renderer: PdfRenderer, pageIndex: Int, lock: Any, scope: CoroutineScope) {
+        fun showSelection(selection: SelectionController) {
+            binding.pageImage.highlight = selection.highlightFor(binding.pageImage.pageIndex)
+        }
+
+        fun bind(
+            renderer: PdfRenderer, pageIndex: Int, lock: Any, scope: CoroutineScope,
+            selection: SelectionController
+        ) {
             renderJob?.cancel()
+            binding.pageImage.pageIndex = pageIndex
+            binding.pageImage.listener = selection
+            showSelection(selection)
             binding.pageImage.setImageBitmap(null)
             binding.pageLoadingIndicator.visibility = View.VISIBLE
             currentBitmap?.recycle()

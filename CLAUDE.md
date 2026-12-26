@@ -5,11 +5,11 @@
 ステートレスであり、徹底的にユーザーデータを破棄し続けることを設計思想とします。
 キャッシュさえもなるべく作成せず、自動で生成されたものについてはこまめに削除します。
 
-プロジェクトルートで`build_android.sh`を実行するとビルド&インストールできます。
+プロジェクトルートで`build.sh`を実行するとビルド&インストールできます。
 スクリプトは対話式で2回入力を求めるため、Claudeが実行する場合は以下のコマンドを使う：
 
 ```bash
-echo -e "d\nn" | bash build_android.sh
+echo -e "d\nn" | bash build.sh
 ```
 
 - 1回目 `d/r/c` → `d`（debugビルド）
@@ -28,7 +28,7 @@ echo -e "d\nn" | bash build_android.sh
 
 ### リリースビルド
 ```bash
-echo -e "r\nn" | bash build_android.sh
+echo -e "r\nn" | bash build.sh
 ```
 出力先: `app/build/outputs/apk/release/app-release.apk`
 
@@ -44,13 +44,19 @@ echo -e "r\nn" | bash build_android.sh
 
 - **言語**: Kotlin
 - **PDF表示**: Android組み込みの `android.graphics.pdf.PdfRenderer`（外部ライブラリ不使用、キャッシュ生成なし）
-- **テキスト検索**: `com.tom-roush:pdfbox-android:2.0.27.0`（Maven Central）でページごとにテキスト抽出
+- **テキスト検索・選択・復号**: `com.tom-roush:pdfbox-android:2.0.27.0`（Maven Central）
 - **ページ表示**: `RecyclerView` + `LinearLayoutManager`（縦スクロールのみ、横スクロール禁止）
 - **非同期処理**: Kotlinコルーチン（`lifecycleScope` + `Dispatchers.Default`）
 
 ### ファイル構成
 
-- `MainActivity.kt` - PDF読み込み、メニュー、検索・ページナビ UI、ライフサイクル管理
+- `MainActivity.kt` - メニュー、検索・ページナビ UI、パスワード入力、ライフサイクル管理
+- `PdfViewModel.kt` - PDFの読み込み・復号、テキスト抽出と検索。画面回転をまたいで保持
+- `InMemoryFileDescriptor.kt` - 復号結果を `PdfRenderer` に渡すためのメモリ上のFD
+- `PageText.kt` - 文字位置・単語選択・座標変換（Android非依存、`PageTextTest.kt` でテスト）
+- `PageTextExtractor.kt` - pdfboxから1ページ分の文字と位置を取り出す
+- `PdfPageImageView.kt` - ページ画像。ハイライトとハンドルの描画、ジェスチャ
+- `SelectionController.kt` - 選択状態とコピー等のフローティングメニュー
 - `PdfPageAdapter.kt` - RecyclerViewアダプター。ページをビットマップとしてレンダリング
 - `res/layout/activity_main.xml` - ツールバー＋検索バー＋ページバー＋RecyclerView
 - `res/layout/item_pdf_page.xml` - 1ページ分のViewHolder
@@ -62,6 +68,20 @@ echo -e "r\nn" | bash build_android.sh
 ツールバー右上のハンバーガーアイコン（三本線）を押すとポップアップが出る：
 - **Search** → テキスト検索バーを開く（PageバーはClose）
 - **Page** → ページナビゲーションバーを開く（SearchバーはClose）
+- 開いているバーは、同じ項目をもう一度選ぶか「戻る」で閉じる（テキスト選択中の「戻る」は選択解除が先）
+
+### パスワード付きPDF
+
+- `PdfRenderer` が `SecurityException` を投げたらパスワード入力ダイアログを出す（キャンセルで終了）
+- pdfboxでメモリ上に復号し、`StorageManager.openProxyFileDescriptor` で `PdfRenderer` に渡す。**平文はディスクに書かない**
+- パスワードは保存しない（自動入力・状態保存の対象外）。復号結果は `PdfViewModel` がメモリにだけ持つ
+- 大きな暗号化PDFはメモリ不足で開けないことがある
+
+### テキスト選択
+
+- 長押しで単語を選択、ハンドル（または長押しのままドラッグ）で範囲変更、Copy / Select all
+- 選択中の「戻る」は選択解除。Android 16（API 36）以降は戻るキーが届かないため `OnBackPressedCallback` で受け、15以前はフローティングメニューの標準動作に任せる
+- 選択は1ページ内のみ。縦書きは未対応（ハイライト位置がずれる）。画像だけのPDFは選択不可
 
 ### テキスト検索バー
 
@@ -105,7 +125,8 @@ RecyclerViewの下部に `画面高さ / 3` のpaddingを追加（`clipToPadding
 ### ステートレス設計の実装箇所
 
 - `android:allowBackup="false"` でバックアップ無効
-- `onDestroy()`（戻るボタン等でActivityが本当に終了するタイミング）で `PdfRenderer` / `ParcelFileDescriptor` をクローズし、`cacheDir` / `externalCacheDir` を全削除
+- `PdfViewModel.onCleared()`（Activityが本当に終了するタイミング）で `PdfRenderer` と pdfbox の文書をクローズ
+- `onDestroy()` で `cacheDir` / `externalCacheDir` を全削除
   - Homeボタン等での一時退避（`onPause`/`onStop`）ではキャッシュを消さない（pdfbox-androidの内部リソースキャッシュを壊さないため）
 - `SharedPreferences` は一切使用しない
 
@@ -113,7 +134,7 @@ RecyclerViewの下部に `画面高さ / 3` のpaddingを追加（`clipToPadding
 
 - ピンチズーム未実装（将来の課題）
 - テキスト検索はページ単位のヒット（文字列ハイライト表示なし）
-- pdfbox-androidはパスワード付きPDFに対応しているが、エラー時は単に結果0件になる
+- テキスト抽出に失敗した場合、検索は単に結果0件になる
 
 ## 次回接続時の手順
 

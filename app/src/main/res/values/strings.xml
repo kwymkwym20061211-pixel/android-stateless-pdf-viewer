@@ -13,4 +13,9 @@
     <string name="error_no_pdf">PDFファイルが指定されていません。\nファイルマネージャーからPDFを開いてください。</string>
     <string name="error_open_failed">PDFを開けませんでした</string>
     <string name="page_count_format">%d ページ</string>
+    <string name="loading">読み込み中…</string>
+    <string name="password_required">パスワードが必要です</string>
+    <string name="password_hint">パスワード</string>
+    <string name="password_wrong">パスワードが違います</string>
+    <string name="no_text_on_page">このページには選択できる文字がありません</string>
 </resources>
