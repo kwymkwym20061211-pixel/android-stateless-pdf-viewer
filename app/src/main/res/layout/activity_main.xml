@@ -129,12 +129,34 @@
         android:layout_weight="1">
 
         <!-- PDFページ一覧（縦スクロール専用） -->
-        <androidx.recyclerview.widget.RecyclerView
+        <boem.dev.statelesspdfviewer.ZoomRecyclerView
             android:id="@+id/pdfRecyclerView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:overScrollMode="never"
-            android:scrollbars="vertical"
+            android:scrollbars="none"
+            android:visibility="gone" />
+
+        <!-- 2段階のスクロールバー（普段は隠れている） -->
+        <boem.dev.statelesspdfviewer.FastScrollBar
+            android:id="@+id/fastScrollBar"
+            android:layout_width="32dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:visibility="invisible" />
+
+        <!-- スクロール中のページ番号 -->
+        <TextView
+            android:id="@+id/pageIndicator"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="24dp"
+            android:background="@drawable/bg_page_indicator"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="6dp"
+            android:textColor="@color/white"
+            android:textSize="14sp"
             android:visibility="gone" />
 
         <!-- エラー・未選択時のメッセージ -->

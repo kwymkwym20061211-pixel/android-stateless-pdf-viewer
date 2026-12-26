@@ -18,14 +18,28 @@ class PdfPageAdapter(
     private val scope: CoroutineScope,
     // PdfRenderer.openPage() はスレッドセーフでないため排他制御する
     private val renderLock: Any,
-    private val selection: SelectionController
+    private val selection: SelectionController,
+    /** ページ画像ができたとき */
+    private val onPageRendered: () -> Unit
 ) : RecyclerView.Adapter<PdfPageAdapter.PageViewHolder>() {
 
     private var renderer: PdfRenderer? = null
 
+    /** ページ番号ごとの検索ヒット箇所 */
+    private var searchRects: Map<Int, List<NormRect>> = emptyMap()
+
     fun setRenderer(renderer: PdfRenderer) {
         this.renderer = renderer
         notifyDataSetChanged()
+    }
+
+    /** 表示中のページの検索ハイライトを更新する */
+    fun showSearch(recyclerView: RecyclerView, rects: Map<Int, List<NormRect>>) {
+        searchRects = rects
+        for (i in 0 until recyclerView.childCount) {
+            (recyclerView.getChildViewHolder(recyclerView.getChildAt(i)) as PageViewHolder)
+                .showSearch(rects)
+        }
     }
 
     fun release() {
@@ -41,12 +55,14 @@ class PdfPageAdapter(
 
     override fun onBindViewHolder(holder: PageViewHolder, position: Int) {
         val r = renderer ?: return
-        holder.bind(r, position, renderLock, scope, selection)
+        holder.bind(r, position, renderLock, scope, selection, onPageRendered)
+        holder.showSearch(searchRects)
     }
 
     override fun onViewAttachedToWindow(holder: PageViewHolder) {
         // 画面外に保持されていたビューは再バインドされないので、選択表示を更新する
         holder.showSelection(selection)
+        holder.showSearch(searchRects)
     }
 
     override fun onViewRecycled(holder: PageViewHolder) {
@@ -64,12 +80,18 @@ class PdfPageAdapter(
             binding.pageImage.highlight = selection.highlightFor(binding.pageImage.pageIndex)
         }
 
+        fun showSearch(rects: Map<Int, List<NormRect>>) {
+            binding.pageImage.searchRects = rects[binding.pageImage.pageIndex].orEmpty()
+        }
+
         fun bind(
             renderer: PdfRenderer, pageIndex: Int, lock: Any, scope: CoroutineScope,
-            selection: SelectionController
+            selection: SelectionController,
+            onRendered: () -> Unit
         ) {
             renderJob?.cancel()
             binding.pageImage.pageIndex = pageIndex
+            binding.pageImage.setDetail(null, null)
             binding.pageImage.listener = selection
             showSelection(selection)
             binding.pageImage.setImageBitmap(null)
@@ -102,6 +124,7 @@ class PdfPageAdapter(
                 currentBitmap = bitmap
                 binding.pageImage.setImageBitmap(bitmap)
                 binding.pageLoadingIndicator.visibility = View.GONE
+                onRendered()
             }
         }
 
@@ -109,6 +132,7 @@ class PdfPageAdapter(
             renderJob?.cancel()
             renderJob = null
             binding.pageImage.setImageBitmap(null)
+            binding.pageImage.setDetail(null, null)
             currentBitmap?.recycle()
             currentBitmap = null
             binding.pageLoadingIndicator.visibility = View.VISIBLE

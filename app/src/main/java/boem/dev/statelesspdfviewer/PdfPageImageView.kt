@@ -2,6 +2,7 @@ package boem.dev.statelesspdfviewer
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -45,12 +46,31 @@ class PdfPageImageView @JvmOverloads constructor(
             invalidate()
         }
 
+    /** テキスト検索に当たった箇所 */
+    var searchRects: List<NormRect> = emptyList()
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private var detail: Bitmap? = null
+    private var detailRect: NormRect? = null
+
+    /** 拡大時に重ねる、一部分だけの高解像度画像 */
+    fun setDetail(bitmap: Bitmap?, rect: NormRect?) {
+        detail = bitmap
+        detailRect = rect
+        invalidate()
+    }
+
     private val density = resources.displayMetrics.density
     private val handleRadius = 10 * density
     private val handleTouchRadius = 24 * density
     private val touchSlop = 8 * density
 
     private val highlightPaint = Paint().apply { color = 0x553F51B5 }
+    private val searchPaint = Paint().apply { color = 0x66FFC107 }
+    private val detailPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3F51B5.toInt() }
 
     private var dragging = false
@@ -62,7 +82,7 @@ class PdfPageImageView @JvmOverloads constructor(
     private val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
 
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             val area = imageArea() ?: return true
             listener?.onTap(
                 pageIndex,
@@ -129,8 +149,14 @@ class PdfPageImageView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val shown = highlight?.takeIf { it.rects.isNotEmpty() } ?: return
         val area = imageArea() ?: return
+        val bitmap = detail
+        val rect = detailRect
+        if (bitmap != null && rect != null) {
+            canvas.drawBitmap(bitmap, null, toView(rect, area), detailPaint)
+        }
+        searchRects.forEach { canvas.drawRect(toView(it, area), searchPaint) }
+        val shown = highlight?.takeIf { it.rects.isNotEmpty() } ?: return
         shown.rects.forEach { canvas.drawRect(toView(it, area), highlightPaint) }
 
         val (start, end) = handles(shown, area)

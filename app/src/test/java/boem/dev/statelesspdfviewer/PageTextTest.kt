@@ -41,6 +41,15 @@ class PageTextTest {
     }
 
     @Test
+    fun findsAllMatchesIgnoringCase() {
+        assertEquals(listOf("ba", "ba"), page.matches("BA").map { page.textOf(it) })
+        assertEquals(listOf("foo bar"), page.matches("foo bar").map { page.textOf(it) })
+        assertEquals(emptyList<IntRange>(), page.matches("zzz"))
+        assertEquals(emptyList<IntRange>(), page.matches(""))
+        assertEquals("abc", verticalPage.textOf(verticalPage.matches("abc").single()))
+    }
+
+    @Test
     fun emptyPage() {
         assertNull(PageText(emptyList()).allRange())
     }

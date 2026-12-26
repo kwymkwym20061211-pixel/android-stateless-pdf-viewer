@@ -57,7 +57,7 @@ echo -e "r\nn" | bash build.sh
 - **言語**: Kotlin
 - **PDF表示**: Android組み込みの `android.graphics.pdf.PdfRenderer`（外部ライブラリ不使用、キャッシュ生成なし）
 - **テキスト検索・選択・復号**: `com.tom-roush:pdfbox-android:2.0.27.0`（Maven Central）
-- **ページ表示**: `RecyclerView` + `LinearLayoutManager`（縦スクロールのみ、横スクロール禁止）
+- **ページ表示**: `RecyclerView` + `LinearLayoutManager`（縦スクロール。横に動くのは拡大中だけ）
 - **非同期処理**: Kotlinコルーチン（`lifecycleScope` + `Dispatchers.Default`）
 
 ### ファイル構成
@@ -68,6 +68,10 @@ echo -e "r\nn" | bash build.sh
 - `PageText.kt` - 文字位置・単語選択・座標変換（Android非依存、`PageTextTest.kt` でテスト）
 - `PageTextExtractor.kt` - pdfboxから1ページ分の文字と位置を取り出す
 - `PageLink.kt` - 本文中のURL検出とリンクの当たり判定
+- `ZoomRecyclerView.kt` - 拡大と横移動
+- `DetailRenderer.kt` - 拡大時の部分描画
+- `FastScrollBar.kt` / `ScrollAids.kt` - 2段階スクロールバーとページ番号表示
+- `ViewMath.kt` - ズーム・スクロール位置の計算（`ViewMathTest.kt` でテスト）
 - `LinkPopup.kt` - リンクの「Jump to …」ポップアップ
 - `PdfDecryption.kt` - パスワード付きPDFの復号（抽出とあわせて `PdfBoxTest.kt` でテスト）
 - `PdfPageImageView.kt` - ページ画像。ハイライトとハンドルの描画、ジェスチャ
@@ -106,10 +110,18 @@ echo -e "r\nn" | bash build.sh
 - ポップアップは外側に触れる・スクロール・「戻る」で消える。閉じるためのタップが別のリンク上でも、次は出さない（もう一度タップ）
 - 本文中のURLが行をまたぐと1行目までになる
 
+### ズームとスクロール
+
+- ピンチ、ダブルタップ（1倍⇔2.5倍）で拡大。最大5倍。横に動かせるのは拡大中だけ
+- 拡大中は見えている部分だけを表示解像度で描き直して重ねる（`DetailRenderer.kt`）
+- スクロールバーは誤操作防止の2段階。右端の帯をタップすると3秒だけ現れ、その間につまみを引くと動かせる。普段は非表示で触れない
+- スクロール中は下中央に「3 / 42」を出し、止まると消える
+
 ### テキスト検索バー
 
 - pdfbox-androidでページごとにテキスト抽出し、キーワードを含むページ番号リストを返す
 - 前/次ボタンで該当ページに `LinearLayoutManager.scrollToPositionWithOffset()` でジャンプ
+- 該当箇所を黄色で塗り、ページ内の最初の該当箇所まで移動する（前/次はページ単位）
 - 検索結果カウント表示（例: `1 / 3 ページ`）、前/次ボタンの有効/無効も連動
 - 検索トリガー: `IME_ACTION_SEARCH` / `IME_ACTION_DONE` / Enterキーすべて対応
 - 検索はIOスレッドで実行、キャンセル可能（`Job`管理）
@@ -155,8 +167,7 @@ RecyclerViewの下部に `画面高さ / 3` のpaddingを追加（`clipToPadding
 
 ### 既知の制限
 
-- ピンチズーム未実装（将来の課題）
-- テキスト検索はページ単位のヒット（文字列ハイライト表示なし）
+- テキスト検索の前/次はページ単位。行をまたぐ語はヒットしない
 - テキスト抽出に失敗した場合、検索は単に結果0件になる
 
 ## 次回接続時の手順

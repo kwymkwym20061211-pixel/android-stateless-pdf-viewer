@@ -44,7 +44,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var searchJob: Job? = null
-    private var searchResults: List<Int> = emptyList()
+    private var searchResults: List<SearchHit> = emptyList()
     private var currentResultIndex = -1
 
     private var currentPage = 0
@@ -67,7 +67,14 @@ class MainActivity : AppCompatActivity() {
     private fun setupRecyclerView() {
         selection = createSelectionController()
         linkPopup = createLinkPopup()
-        pageAdapter = PdfPageAdapter(lifecycleScope, viewModel.renderLock, selection)
+        val detailRenderer = DetailRenderer(
+            binding.pdfRecyclerView, lifecycleScope, viewModel.renderLock
+        ) { viewModel.renderer }
+        binding.pdfRecyclerView.onViewportSettled = detailRenderer::schedule
+        ScrollAids(binding.pdfRecyclerView, binding.pageIndicator, binding.fastScrollBar)
+        pageAdapter = PdfPageAdapter(
+            lifecycleScope, viewModel.renderLock, selection, detailRenderer::schedule
+        )
         binding.pdfRecyclerView.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = pageAdapter
@@ -343,10 +350,13 @@ class MainActivity : AppCompatActivity() {
 
             searchResults = results
             currentResultIndex = if (results.isNotEmpty()) 0 else -1
+            pageAdapter.showSearch(
+                binding.pdfRecyclerView, results.associate { it.page to it.rects }
+            )
             refreshSearchUI()
 
             if (results.isNotEmpty()) {
-                scrollToPage(results[0])
+                scrollToHit(results[0])
             }
         }
     }
@@ -355,7 +365,20 @@ class MainActivity : AppCompatActivity() {
         if (searchResults.isEmpty()) return
         currentResultIndex = (currentResultIndex + direction).coerceIn(0, searchResults.size - 1)
         refreshSearchUI()
-        scrollToPage(searchResults[currentResultIndex])
+        scrollToHit(searchResults[currentResultIndex])
+    }
+
+    /** ページ内の最初の該当箇所が、画面の上から3分の1あたりに来るように移動する */
+    private fun scrollToHit(hit: SearchHit) {
+        val recyclerView = binding.pdfRecyclerView
+        val first = hit.rects.firstOrNull() ?: return scrollToPage(hit.page)
+        linkPopup.dismiss()
+        val pageHeight = recyclerView.width * recyclerView.zoom * hit.aspect
+        // ページの先頭より上は見せない
+        val offset = minOf(0f, recyclerView.height / 3f - first.top * pageHeight)
+        recyclerView.panToShow((first.left + first.right) / 2)
+        (recyclerView.layoutManager as? LinearLayoutManager)
+            ?.scrollToPositionWithOffset(hit.page, offset.toInt())
     }
 
     private fun scrollToPage(pageIndex: Int) {
@@ -365,6 +388,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearSearchState() {
+        pageAdapter.showSearch(binding.pdfRecyclerView, emptyMap())
         searchResults = emptyList()
         currentResultIndex = -1
         binding.searchResultCount.text = ""

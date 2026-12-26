@@ -11,7 +11,6 @@ import androidx.lifecycle.viewModelScope
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +20,9 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import kotlin.concurrent.thread
+
+/** 検索に当たったページ。aspect は表示上の 高さ÷幅。 */
+data class SearchHit(val page: Int, val rects: List<NormRect>, val aspect: Float)
 
 sealed interface DocumentState {
     data object Loading : DocumentState
@@ -193,21 +195,14 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** query を含むページの番号（0始まり） */
-    suspend fun search(query: String): List<Int> = withContext(Dispatchers.IO) {
+    /** query を含むページと、その中の該当箇所 */
+    suspend fun search(query: String): List<SearchHit> = withContext(Dispatchers.IO) {
         try {
-            val lowerQuery = query.lowercase()
-            val stripper = PDFTextStripper()
             val pageCount = synchronized(textLock) { documentLocked()?.numberOfPages } ?: 0
-            (0 until pageCount).filter { pageIndex ->
+            (0 until pageCount).mapNotNull { pageIndex ->
                 ensureActive()
                 // 検索中でも選択操作が割り込めるよう、ロックはページ単位で取る
-                synchronized(textLock) {
-                    val document = documentLocked() ?: return@synchronized false
-                    stripper.startPage = pageIndex + 1
-                    stripper.endPage = pageIndex + 1
-                    stripper.getText(document).lowercase().contains(lowerQuery)
-                }
+                synchronized(textLock) { searchPageLocked(pageIndex, query) }
             }
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
@@ -216,6 +211,19 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: OutOfMemoryError) {
             emptyList()
         }
+    }
+
+    private fun searchPageLocked(pageIndex: Int, query: String): SearchHit? {
+        val document = documentLocked() ?: return null
+        // 全ページ分を抱え込まないよう、ここでは抽出結果をキャッシュしない
+        val text = pageTexts[pageIndex] ?: extractPageText(document, pageIndex)
+        val matches = text.matches(query)
+        if (matches.isEmpty()) return null
+        val page = document.getPage(pageIndex)
+        val crop = page.cropBox
+        val sideways = page.rotation == 90 || page.rotation == 270
+        val aspect = if (sideways) crop.width / crop.height else crop.height / crop.width
+        return SearchHit(pageIndex, matches.flatMap { text.rectsOf(it) }, aspect)
     }
 
     override fun onCleared() {

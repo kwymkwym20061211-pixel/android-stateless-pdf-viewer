@@ -128,6 +128,25 @@ class PageText(val glyphs: List<Glyph>) {
     fun textOf(range: IntRange): String =
         range.joinToString("") { glyphs[it].text }.trim()
 
+    /** query が現れる範囲（大文字・小文字は区別しない） */
+    fun matches(query: String): List<IntRange> {
+        if (query.isEmpty()) return emptyList()
+        val text = StringBuilder()
+        // text の各文字が何番目の Glyph か
+        val owners = mutableListOf<Int>()
+        glyphs.forEachIndexed { i, glyph ->
+            text.append(glyph.text)
+            repeat(glyph.text.length) { owners.add(i) }
+        }
+        val found = mutableListOf<IntRange>()
+        var from = text.indexOf(query, 0, ignoreCase = true)
+        while (from >= 0) {
+            found.add(owners[from]..owners[from + query.length - 1])
+            from = text.indexOf(query, from + query.length, ignoreCase = true)
+        }
+        return found
+    }
+
     /** 選択ハイライト用。同じ行で隣り合う文字の矩形はまとめる。 */
     fun rectsOf(range: IntRange): List<NormRect> {
         val rects = mutableListOf<NormRect>()
