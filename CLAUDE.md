@@ -170,6 +170,7 @@ RecyclerViewの下部に `画面高さ / 3` のpaddingを追加（`clipToPadding
 - `onDestroy()` で `cacheDir` / `externalCacheDir` を全削除
   - Homeボタン等での一時退避（`onPause`/`onStop`）ではキャッシュを消さない（pdfbox-androidの内部リソースキャッシュを壊さないため）
 - `SharedPreferences` は一切使用しない
+- 読書位置・閲覧履歴は保存しない（検討して見送り。理由: ハッシュと固定枠にしても「何を読んだか」が端末に残り、設計思想に反する）
 
 ### 既知の制限
 
