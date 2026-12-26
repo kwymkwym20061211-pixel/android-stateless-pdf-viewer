@@ -23,7 +23,9 @@ class SelectionController(
     private val scope: CoroutineScope,
     private val loadPageText: suspend (Int) -> PageText?,
     /** 選択の有無が変わりうるときに呼ぶ */
-    private val onSelectionChanged: (hasSelection: Boolean) -> Unit
+    private val onSelectionChanged: (hasSelection: Boolean) -> Unit,
+    /** 選択が無いときのタップ */
+    private val onPageTap: (page: Int, x: Float, y: Float, slopX: Float, slopY: Float) -> Unit
 ) : PdfPageImageView.SelectionListener {
 
     private class Selection(val page: Int, val text: PageText, var range: IntRange)
@@ -102,8 +104,9 @@ class SelectionController(
         if (selection != null) showMenu()
     }
 
-    override fun onTap() {
-        clear()
+    override fun onTap(page: Int, x: Float, y: Float, slopX: Float, slopY: Float) {
+        // 選択中のタップは選択解除だけにする
+        if (selection != null) clear() else onPageTap(page, x, y, slopX, slopY)
     }
 
     private fun refreshViews() {

@@ -67,6 +67,8 @@ echo -e "r\nn" | bash build.sh
 - `InMemoryFileDescriptor.kt` - 復号結果を `PdfRenderer` に渡すためのメモリ上のFD
 - `PageText.kt` - 文字位置・単語選択・座標変換（Android非依存、`PageTextTest.kt` でテスト）
 - `PageTextExtractor.kt` - pdfboxから1ページ分の文字と位置を取り出す
+- `PageLink.kt` - 本文中のURL検出とリンクの当たり判定
+- `LinkPopup.kt` - リンクの「Jump to …」ポップアップ
 - `PdfDecryption.kt` - パスワード付きPDFの復号（抽出とあわせて `PdfBoxTest.kt` でテスト）
 - `PdfPageImageView.kt` - ページ画像。ハイライトとハンドルの描画、ジェスチャ
 - `SelectionController.kt` - 選択状態とコピー等のフローティングメニュー
@@ -95,6 +97,14 @@ echo -e "r\nn" | bash build.sh
 - 長押しで単語を選択、ハンドル（または長押しのままドラッグ）で範囲変更、Copy / Select all
 - 選択中の「戻る」は選択解除。Android 16（API 36）以降は戻るキーが届かないため `OnBackPressedCallback` で受け、15以前はフローティングメニューの標準動作に任せる
 - 選択は1ページ内のみ。縦書きは真下に詰めて続く文字を列とみなす（`joinVerticalRuns`）。ルビや縦中横のある組版では崩れることがある。画像だけのPDFは選択不可
+
+### URLリンク
+
+- 対象はPDFの埋め込みリンク（URL・文書内ジャンプ）と、本文中の `http://` `https://` `www.` で始まるURL。外へ開くのは http / https / mailto のみ
+- タップしても直接は開かず、「Jump to …」のポップアップを出し、それを押したら移動する
+- http / https はOSに依頼して既定ブラウザで開く（リンク先の専用アプリには渡さない）。文書内ジャンプはアプリ内で該当ページの先頭へ
+- ポップアップは外側に触れる・スクロール・「戻る」で消える
+- 本文中のURLが行をまたぐと1行目までになる
 
 ### テキスト検索バー
 

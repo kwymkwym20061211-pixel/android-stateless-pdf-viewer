@@ -33,7 +33,7 @@ class PdfPageImageView @JvmOverloads constructor(
         fun onHandleDown(isStart: Boolean)
         fun onDrag(page: Int, x: Float, y: Float)
         fun onDragEnd()
-        fun onTap()
+        fun onTap(page: Int, x: Float, y: Float, slopX: Float, slopY: Float)
     }
 
     var pageIndex = -1
@@ -63,7 +63,12 @@ class PdfPageImageView @JvmOverloads constructor(
         override fun onDown(e: MotionEvent) = true
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            listener?.onTap()
+            val area = imageArea() ?: return true
+            listener?.onTap(
+                pageIndex,
+                (e.x - area.left) / area.width(), (e.y - area.top) / area.height(),
+                touchSlop / area.width(), touchSlop / area.height()
+            )
             return true
         }
 

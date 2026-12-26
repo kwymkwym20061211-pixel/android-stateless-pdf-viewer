@@ -174,6 +174,25 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 開けるリンクの一覧。埋め込みリンクを本文中の URL より先に並べる。 */
+    suspend fun pageLinks(pageIndex: Int): List<PageLink> {
+        val textLinks = pageText(pageIndex)?.let { findTextLinks(it) }.orEmpty()
+        val annotationLinks = withContext(Dispatchers.IO) {
+            try {
+                synchronized(textLock) {
+                    documentLocked()?.let { extractAnnotationLinks(it, pageIndex) }.orEmpty()
+                }
+            } catch (_: Exception) {
+                emptyList()
+            } catch (_: OutOfMemoryError) {
+                emptyList()
+            }
+        }
+        return (annotationLinks + textLinks).filter {
+            it.target !is LinkTarget.Url || isOpenableUrl(it.target.url)
+        }
+    }
+
     /** query を含むページの番号（0始まり） */
     suspend fun search(query: String): List<Int> = withContext(Dispatchers.IO) {
         try {

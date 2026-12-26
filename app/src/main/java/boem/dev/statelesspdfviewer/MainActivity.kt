@@ -6,6 +6,7 @@ import android.text.InputType
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -31,6 +32,7 @@ class MainActivity : AppCompatActivity() {
     private val viewModel: PdfViewModel by viewModels()
     private lateinit var pageAdapter: PdfPageAdapter
     private lateinit var selection: SelectionController
+    private lateinit var linkPopup: LinkPopup
     private var passwordDialog: AlertDialog? = null
 
     /** 検索欄かページ欄が開いている間だけ有効 */
@@ -64,6 +66,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupRecyclerView() {
         selection = createSelectionController()
+        linkPopup = createLinkPopup()
         pageAdapter = PdfPageAdapter(lifecycleScope, viewModel.renderLock, selection)
         binding.pdfRecyclerView.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
@@ -75,20 +78,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun createLinkPopup(): LinkPopup {
+        // 選択解除などより後に登録して、表示中は「戻る」を最優先で受ける
+        val dismissOnBack = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = linkPopup.dismiss()
+        }
+        onBackPressedDispatcher.addCallback(this, dismissOnBack)
+        return LinkPopup(
+            binding.pdfRecyclerView, binding.linkPopup, lifecycleScope, viewModel::pageLinks,
+            ::scrollToPage
+        ) { visible -> dismissOnBack.isEnabled = visible }
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        linkPopup.onTouch(event)
+        return super.dispatchTouchEvent(event)
+    }
+
     private fun createSelectionController(): SelectionController {
         val recyclerView = binding.pdfRecyclerView
+        val onPageTap = { page: Int, x: Float, y: Float, slopX: Float, slopY: Float ->
+            linkPopup.onPageTap(page, x, y, slopX, slopY)
+        }
         // Android 15 以前は、戻るキーがフローティングメニューに届いて選択が解除される
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
-            return SelectionController(recyclerView, lifecycleScope, viewModel::pageText) {}
+            return SelectionController(
+                recyclerView, lifecycleScope, viewModel::pageText, {}, onPageTap
+            )
         }
         // Android 16 以降（targetSdk 36 以上）は戻るキーが届かないので、選択中はここで受ける
         val clearOnBack = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() = selection.clear()
         }
         onBackPressedDispatcher.addCallback(this, clearOnBack)
-        return SelectionController(recyclerView, lifecycleScope, viewModel::pageText) { hasSelection ->
-            clearOnBack.isEnabled = hasSelection
-        }
+        return SelectionController(
+            recyclerView, lifecycleScope, viewModel::pageText,
+            { hasSelection -> clearOnBack.isEnabled = hasSelection }, onPageTap
+        )
     }
 
     private fun setupSearchBar() {
@@ -333,6 +359,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun scrollToPage(pageIndex: Int) {
+        linkPopup.dismiss()
         (binding.pdfRecyclerView.layoutManager as? LinearLayoutManager)
             ?.scrollToPositionWithOffset(pageIndex, 0)
     }

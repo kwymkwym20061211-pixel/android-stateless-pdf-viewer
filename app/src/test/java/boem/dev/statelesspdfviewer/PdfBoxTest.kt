@@ -1,6 +1,8 @@
 package boem.dev.statelesspdfviewer
 
+import com.tom_roush.pdfbox.pdmodel.PDDestinationNameTreeNode
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDDocumentNameDictionary
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
@@ -9,6 +11,11 @@ import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
+import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
+import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination
 import com.tom_roush.pdfbox.util.Matrix
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,6 +130,61 @@ class PdfBoxTest {
             assertEquals("rotation=$rotation", 20f, rect.left * width, 0.1f)
             assertEquals("rotation=$rotation", 30f - 8.5f, rect.top * height, 0.1f)
         }
+    }
+
+    @Test
+    fun extractsUrlAnnotationsOnRotatedAndCroppedPages() {
+        for (rotation in listOf(0, 90)) {
+            val page = PDPage(PDRectangle(200f, 400f))
+            page.cropBox = PDRectangle(10f, 20f, 100f, 200f)
+            page.rotation = rotation
+            val link = PDAnnotationLink()
+            link.rectangle = PDRectangle(20f, 30f, 40f, 10f)
+            link.action = PDActionURI().apply { uri = "https://example.com/" }
+            page.annotations = listOf(link)
+
+            val links = PDDocument.load(createPdf(page) {}).use { extractAnnotationLinks(it, 0) }
+
+            assertEquals(LinkTarget.Url("https://example.com/"), links.single().target)
+            // CropBox 基準で x: 10..50, y: 10..20
+            val expected = if (rotation == 0) NormRect(0.1f, 0.9f, 0.5f, 0.95f)
+            else NormRect(0.05f, 0.1f, 0.1f, 0.5f)
+            val actual = links.single().rects.single()
+            assertEquals(expected.left, actual.left, 1e-4f)
+            assertEquals(expected.top, actual.top, 1e-4f)
+            assertEquals(expected.right, actual.right, 1e-4f)
+            assertEquals(expected.bottom, actual.bottom, 1e-4f)
+        }
+    }
+
+    @Test
+    fun resolvesJumpsWithinTheDocument() {
+        val bytes = PDDocument().use { document ->
+            val pages = List(3) { PDPage(PDRectangle(100f, 100f)).also(document::addPage) }
+            fun destination(index: Int) = PDPageFitDestination().apply { page = pages[index] }
+            fun link(setUp: PDAnnotationLink.() -> Unit) = PDAnnotationLink().apply {
+                rectangle = PDRectangle(10f, 10f, 10f, 10f)
+                setUp()
+            }
+            val names = PDDestinationNameTreeNode()
+            names.names = mapOf("chapter" to destination(2))
+            document.documentCatalog.names =
+                PDDocumentNameDictionary(document.documentCatalog).apply { dests = names }
+            pages[0].annotations = listOf(
+                link { destination = destination(1) },
+                link { action = PDActionGoTo().apply { destination = destination(2) } },
+                link { action = PDActionGoTo().apply { destination = PDNamedDestination("chapter") } },
+                link { action = PDActionGoTo().apply { destination = PDNamedDestination("missing") } }
+            )
+            ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+        }
+
+        val targets = PDDocument.load(bytes).use { doc ->
+            extractAnnotationLinks(doc, 0).map { it.target }
+        }
+
+        // 行き先の無いリンクは除く
+        assertEquals(listOf(1, 2, 2).map { LinkTarget.Page(it) }, targets)
     }
 
     @Test

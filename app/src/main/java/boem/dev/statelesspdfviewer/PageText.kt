@@ -196,25 +196,39 @@ fun glyphBox(
     val vx = -uy
     val vy = ux
 
+    val corners = mutableListOf<Pair<Float, Float>>()
+    for (along in floatArrayOf(0f, advance)) {
+        for (up in floatArrayOf(-size * DESCENT, size * ASCENT)) {
+            corners.add(originX + ux * along + vx * up to originY + uy * along + vy * up)
+        }
+    }
+    return displayRect(corners, pageWidth, pageHeight, rotation)
+}
+
+/**
+ * 点の集まりを囲む矩形を、PDF のユーザー空間（左下原点・CropBox 基準・未回転）から
+ * ページの表示座標（左上原点・回転適用後・0..1）へ変換する。
+ */
+fun displayRect(
+    points: List<Pair<Float, Float>>,
+    pageWidth: Float, pageHeight: Float,
+    rotation: Int
+): NormRect {
     var minX = Float.MAX_VALUE
     var minY = Float.MAX_VALUE
     var maxX = -Float.MAX_VALUE
     var maxY = -Float.MAX_VALUE
-    for (along in floatArrayOf(0f, advance)) {
-        for (up in floatArrayOf(-size * DESCENT, size * ASCENT)) {
-            val x = originX + ux * along + vx * up
-            val y = originY + uy * along + vy * up
-            val (dx, dy) = when (rotation) {
-                90 -> y to x
-                180 -> pageWidth - x to y
-                270 -> pageHeight - y to pageWidth - x
-                else -> x to pageHeight - y
-            }
-            minX = minOf(minX, dx)
-            minY = minOf(minY, dy)
-            maxX = maxOf(maxX, dx)
-            maxY = maxOf(maxY, dy)
+    for ((x, y) in points) {
+        val (dx, dy) = when (rotation) {
+            90 -> y to x
+            180 -> pageWidth - x to y
+            270 -> pageHeight - y to pageWidth - x
+            else -> x to pageHeight - y
         }
+        minX = minOf(minX, dx)
+        minY = minOf(minY, dy)
+        maxX = maxOf(maxX, dx)
+        maxY = maxOf(maxY, dy)
     }
     val sideways = rotation == 90 || rotation == 270
     val width = if (sideways) pageHeight else pageWidth

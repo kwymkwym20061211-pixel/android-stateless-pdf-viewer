@@ -123,26 +123,46 @@
 
     </LinearLayout>
 
-    <!-- PDFページ一覧（縦スクロール専用） -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/pdfRecyclerView"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:overScrollMode="never"
-        android:scrollbars="vertical"
-        android:visibility="gone" />
+        android:layout_weight="1">
 
-    <!-- エラー・未選択時のメッセージ -->
-    <TextView
-        android:id="@+id/errorText"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:padding="24dp"
-        android:textSize="16sp"
-        android:textColor="?attr/colorOnSurface"
-        android:visibility="visible" />
+        <!-- PDFページ一覧（縦スクロール専用） -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/pdfRecyclerView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:overScrollMode="never"
+            android:scrollbars="vertical"
+            android:visibility="gone" />
+
+        <!-- エラー・未選択時のメッセージ -->
+        <TextView
+            android:id="@+id/errorText"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:padding="24dp"
+            android:textSize="16sp"
+            android:textColor="?attr/colorOnSurface"
+            android:visibility="visible" />
+
+        <!-- リンクの確認表示（位置はコードで指定する） -->
+        <TextView
+            android:id="@+id/linkPopup"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_link_popup"
+            android:elevation="6dp"
+            android:ellipsize="end"
+            android:maxLines="3"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="12dp"
+            android:textColor="?attr/colorOnPrimaryContainer"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+    </FrameLayout>
 
 </LinearLayout>
