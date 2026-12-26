@@ -21,6 +21,13 @@ echo -e "d\nn" | bash build.sh
 - 区切りのよいところで、確認を待たずにこまめにコミットしてよい
 - 大きなファイルが含まれるときなど、特殊な場合だけは先に確認する
 
+## テスト
+
+- 自動テストはなるべく入れる
+- 次の場合はユーザーに確認する: 意図した仕様が不明確なとき、テストの実行時間が非常に長いとき
+- 実行: `./gradlew :app:testDebugUnitTest`
+- 実機でしか確認できず、すぐに確認できない項目は `TODO.md` に書く
+
 ---
 
 ## リリースビルドと署名
@@ -60,6 +67,7 @@ echo -e "r\nn" | bash build.sh
 - `InMemoryFileDescriptor.kt` - 復号結果を `PdfRenderer` に渡すためのメモリ上のFD
 - `PageText.kt` - 文字位置・単語選択・座標変換（Android非依存、`PageTextTest.kt` でテスト）
 - `PageTextExtractor.kt` - pdfboxから1ページ分の文字と位置を取り出す
+- `PdfDecryption.kt` - パスワード付きPDFの復号（抽出とあわせて `PdfBoxTest.kt` でテスト）
 - `PdfPageImageView.kt` - ページ画像。ハイライトとハンドルの描画、ジェスチャ
 - `SelectionController.kt` - 選択状態とコピー等のフローティングメニュー
 - `PdfPageAdapter.kt` - RecyclerViewアダプター。ページをビットマップとしてレンダリング
@@ -86,7 +94,7 @@ echo -e "r\nn" | bash build.sh
 
 - 長押しで単語を選択、ハンドル（または長押しのままドラッグ）で範囲変更、Copy / Select all
 - 選択中の「戻る」は選択解除。Android 16（API 36）以降は戻るキーが届かないため `OnBackPressedCallback` で受け、15以前はフローティングメニューの標準動作に任せる
-- 選択は1ページ内のみ。縦書きは未対応（1文字ごとに別の行とみなすため、単語選択は1文字になり、コピー結果に改行が挟まる）。画像だけのPDFは選択不可
+- 選択は1ページ内のみ。縦書きは真下に詰めて続く文字を列とみなす（`joinVerticalRuns`）。ルビや縦中横のある組版では崩れることがある。画像だけのPDFは選択不可
 
 ### テキスト検索バー
 
