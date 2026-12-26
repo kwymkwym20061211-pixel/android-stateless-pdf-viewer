@@ -32,6 +32,9 @@ class LinkPopup(
     private var loadJob: Job? = null
     private var target: LinkTarget? = null
 
+    /** いまのタッチは、表示中のポップアップを閉じるために使われた */
+    private var touchClosedPopup = false
+
     init {
         popup.setOnClickListener {
             val chosen = target
@@ -52,6 +55,8 @@ class LinkPopup(
 
     /** ページ上がタップされた。そこにリンクがあれば表示する。 */
     fun onPageTap(page: Int, x: Float, y: Float, slopX: Float, slopY: Float) {
+        // 閉じるためのタップでは、そこがリンクでも次を出さない
+        if (touchClosedPopup) return
         dismiss()
         loadJob = scope.launch {
             val link = linkAt(loadLinks(page), x, y, slopX, slopY) ?: return@launch
@@ -69,11 +74,13 @@ class LinkPopup(
     /** ポップアップの外に触れたら閉じる。画面内のすべてのタッチを渡すこと。 */
     fun onTouch(event: MotionEvent) {
         if (event.actionMasked != MotionEvent.ACTION_DOWN) return
+        touchClosedPopup = false
         if (popup.isVisible) {
             val location = IntArray(2).also { popup.getLocationOnScreen(it) }
             val x = event.rawX - location[0]
             val y = event.rawY - location[1]
             if (x >= 0 && y >= 0 && x < popup.width && y < popup.height) return
+            touchClosedPopup = true
         }
         dismiss()
     }
