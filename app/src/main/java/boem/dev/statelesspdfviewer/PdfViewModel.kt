@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import kotlin.concurrent.thread
 
@@ -99,7 +98,9 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     private fun openEncrypted(uri: Uri, password: String): DocumentState {
         val application = getApplication<Application>()
         return try {
-            val decrypted = decrypt(uri, password)
+            val decrypted = application.contentResolver.openInputStream(uri)
+                ?.use { decryptPdf(it, password) }
+                ?: return DocumentState.Failed
             val descriptor = openInMemoryFileDescriptor(application, decrypted)
             attach(descriptor) { ByteArrayInputStream(decrypted) }
             DocumentState.Ready(resolveFileName(uri))
@@ -109,17 +110,6 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             DocumentState.Failed
         } catch (_: OutOfMemoryError) {
             DocumentState.Failed
-        }
-    }
-
-    private fun decrypt(uri: Uri, password: String): ByteArray {
-        val input = getApplication<Application>().contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("openInputStream returned null")
-        return input.use { stream ->
-            PDDocument.load(stream, password).use { document ->
-                document.isAllSecurityToBeRemoved = true
-                ByteArrayOutputStream().also { document.save(it) }.toByteArray()
-            }
         }
     }
 

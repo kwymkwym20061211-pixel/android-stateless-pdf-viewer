@@ -12,7 +12,12 @@ import androidx.appcompat.widget.AppCompatImageView
 import kotlin.math.hypot
 
 /** 選択の見た目。座標はページの表示サイズを 1×1 としたもの。 */
-data class PageHighlight(val rects: List<NormRect>)
+data class PageHighlight(
+    val rects: List<NormRect>,
+    /** 選択の始点・終点が縦書きの列にある */
+    val verticalStart: Boolean,
+    val verticalEnd: Boolean
+)
 
 /**
  * 1ページ分の画像。選択ハイライトとハンドルを描き、長押しとハンドル操作を通知する。
@@ -50,7 +55,7 @@ class PdfPageImageView @JvmOverloads constructor(
 
     private var dragging = false
 
-    // ハンドルは行の下にあるので、指の位置から行の中心までの差を覚えておく
+    // ハンドルは行の外にあるので、指の位置から指している文字までの差を覚えておく
     private var dragOffsetX = 0f
     private var dragOffsetY = 0f
 
@@ -87,21 +92,45 @@ class PdfPageImageView @JvmOverloads constructor(
         area.left + rect.right * area.width(), area.top + rect.bottom * area.height()
     )
 
-    /** ハンドルの中心。ビューからはみ出すと触れないので内側に収める。 */
-    private fun handleCenter(x: Float, lineBottom: Float): Pair<Float, Float> =
-        x.coerceIn(handleRadius, maxOf(handleRadius, width - handleRadius)) to
-                (lineBottom + handleRadius).coerceAtMost(height - handleRadius)
+    /** ハンドルの中心と、そのハンドルが指す行内の点（いずれもビュー座標） */
+    private class Handle(val x: Float, val y: Float, val anchorX: Float, val anchorY: Float)
+
+    /** ビューからはみ出すと触れないので内側に収める */
+    private fun handle(x: Float, y: Float, anchorX: Float, anchorY: Float) = Handle(
+        x.coerceIn(handleRadius, maxOf(handleRadius, width - handleRadius)),
+        y.coerceIn(handleRadius, maxOf(handleRadius, height - handleRadius)),
+        anchorX, anchorY
+    )
+
+    /**
+     * 始点と終点のハンドル。
+     * 横書きは行の下側の左端と右端、縦書きは始点が列の右上、終点が列の左下。
+     */
+    private fun handles(shown: PageHighlight, area: RectF): Pair<Handle, Handle> {
+        val first = toView(shown.rects.first(), area)
+        val last = toView(shown.rects.last(), area)
+        val start = if (shown.verticalStart) {
+            handle(first.right + handleRadius, first.top, first.centerX(), first.top + 1)
+        } else {
+            handle(first.left, first.bottom + handleRadius, first.left + 1, first.centerY())
+        }
+        val end = if (shown.verticalEnd) {
+            handle(last.left - handleRadius, last.bottom, last.centerX(), last.bottom - 1)
+        } else {
+            handle(last.right, last.bottom + handleRadius, last.right - 1, last.centerY())
+        }
+        return start to end
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val rects = highlight?.rects?.takeIf { it.isNotEmpty() } ?: return
+        val shown = highlight?.takeIf { it.rects.isNotEmpty() } ?: return
         val area = imageArea() ?: return
-        rects.forEach { canvas.drawRect(toView(it, area), highlightPaint) }
+        shown.rects.forEach { canvas.drawRect(toView(it, area), highlightPaint) }
 
-        val first = toView(rects.first(), area)
-        val last = toView(rects.last(), area)
-        for ((x, y) in listOf(handleCenter(first.left, first.bottom), handleCenter(last.right, last.bottom))) {
-            canvas.drawCircle(x, y, handleRadius, handlePaint)
+        val (start, end) = handles(shown, area)
+        for (h in listOf(start, end)) {
+            canvas.drawCircle(h.x, h.y, handleRadius, handlePaint)
         }
     }
 
@@ -113,20 +142,16 @@ class PdfPageImageView @JvmOverloads constructor(
     }
 
     private fun grabHandle(x: Float, y: Float): Boolean {
-        val rects = highlight?.rects?.takeIf { it.isNotEmpty() } ?: return false
+        val shown = highlight?.takeIf { it.rects.isNotEmpty() } ?: return false
         val area = imageArea() ?: return false
-        val first = toView(rects.first(), area)
-        val last = toView(rects.last(), area)
-        val start = handleCenter(first.left, first.bottom)
-        val end = handleCenter(last.right, last.bottom)
-        val toStart = hypot(x - start.first, y - start.second)
-        val toEnd = hypot(x - end.first, y - end.second)
+        val (start, end) = handles(shown, area)
+        val toStart = hypot(x - start.x, y - start.y)
+        val toEnd = hypot(x - end.x, y - end.y)
         if (minOf(toStart, toEnd) > handleTouchRadius) return false
 
         val isStart = toStart < toEnd
-        val line = if (isStart) first else last
-        val anchorX = if (isStart) line.left + 1 else line.right - 1
-        startDrag(anchorX - x, line.centerY() - y)
+        val grabbed = if (isStart) start else end
+        startDrag(grabbed.anchorX - x, grabbed.anchorY - y)
         listener?.onHandleDown(isStart)
         return true
     }

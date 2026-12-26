@@ -46,7 +46,11 @@ class SelectionController(
 
     fun highlightFor(page: Int): PageHighlight? {
         val s = selection?.takeIf { it.page == page } ?: return null
-        return PageHighlight(s.text.rectsOf(s.range))
+        return PageHighlight(
+            s.text.rectsOf(s.range),
+            verticalStart = s.text.glyphs[s.range.first].vertical,
+            verticalEnd = s.text.glyphs[s.range.last].vertical
+        )
     }
 
     fun clear() {

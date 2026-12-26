@@ -19,7 +19,8 @@ fun extractPageText(document: PDDocument, pageIndex: Int): PageText {
                 val box = glyphBox(
                     matrix.translateX, matrix.translateY,
                     matrix.getValue(0, 0), matrix.getValue(0, 1),
-                    position.widthDirAdj, matrix.scalingFactorY,
+                    // scalingFactorY は文字が180度回っていると負になる
+                    position.widthDirAdj, kotlin.math.abs(matrix.scalingFactorY),
                     cropWidth, cropHeight, rotation
                 )
                 glyphs.add(Glyph(position.unicode, box))
@@ -37,5 +38,5 @@ fun extractPageText(document: PDDocument, pageIndex: Int): PageText {
     stripper.startPage = pageIndex + 1
     stripper.endPage = pageIndex + 1
     stripper.getText(document)
-    return PageText(glyphs)
+    return PageText(joinVerticalRuns(glyphs))
 }

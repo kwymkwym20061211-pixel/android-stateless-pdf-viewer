@@ -51,6 +51,25 @@ android {
     buildFeatures {
         viewBinding = true
     }
+    testOptions {
+        // pdfbox-android を JVM の単体テストで動かすため、android.jar の呼び出しは既定値を返す
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+// pdfbox-android はフォント情報などを AAR の assets に持つ。
+// JVM の単体テストからも読めるように、クラスパス用の JAR に詰め直す。
+val pdfboxAar = configurations.detachedConfiguration(
+    dependencies.create("${libs.pdfbox.android.get()}@aar")
+)
+val pdfboxTestResources = tasks.register<Jar>("pdfboxTestResources") {
+    from(zipTree(pdfboxAar.elements.map { it.single() })) {
+        include("assets/**")
+        eachFile { path = path.removePrefix("assets/") }
+        includeEmptyDirs = false
+    }
+    archiveFileName = "pdfbox-test-resources.jar"
+    destinationDirectory = layout.buildDirectory.dir("pdfbox-test-resources")
 }
 
 dependencies {
@@ -61,6 +80,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.pdfbox.android)
     testImplementation(libs.junit)
+    testRuntimeOnly(files(pdfboxTestResources))
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
 }

@@ -7,8 +7,63 @@ import java.text.BreakIterator
 /** ページの表示サイズを 1×1 とした矩形（左上原点） */
 data class NormRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
-/** box == null は区切り（単語間の空白・改行）で、画面上の位置を持たない */
-data class Glyph(val text: String, val box: NormRect?)
+/**
+ * box == null は区切り（単語間の空白・改行）で、画面上の位置を持たない。
+ * vertical は縦書きの列に含まれる文字。
+ */
+data class Glyph(val text: String, val box: NormRect?, val vertical: Boolean = false)
+
+/**
+ * 縦書きの列をつなぐ。
+ *
+ * 抽出結果は縦に並ぶ文字を1文字ずつ別の行にするので、真下に詰めて続く文字との
+ * 区切りを取り除き、両方に vertical を付ける。
+ */
+fun joinVerticalRuns(glyphs: List<Glyph>): List<Glyph> {
+    val placed = glyphs.indices.filter { glyphs[it].box != null }
+    fun box(k: Int) = glyphs[placed[k]].box!!
+
+    // joined[k]: k 番目と k+1 番目の文字が縦に続いている
+    val joined = BooleanArray(maxOf(placed.size - 1, 0)) { k ->
+        stacked(box(k), box(k + 1)) &&
+                // 横書きの行末と次の行頭がたまたま上下に並んだものは除く
+                !(k > 0 && sideBySide(box(k - 1), box(k))) &&
+                !(k + 2 < placed.size && sideBySide(box(k + 1), box(k + 2)))
+    }
+
+    val result = mutableListOf<Glyph>()
+    var k = 0
+    glyphs.forEach { glyph ->
+        if (glyph.box == null) {
+            // k は次に現れる文字の番号
+            if (k == 0 || k > joined.size || !joined[k - 1]) result.add(glyph)
+        } else {
+            val vertical = (k > 0 && joined[k - 1]) || (k < joined.size && joined[k])
+            result.add(glyph.copy(vertical = vertical))
+            k++
+        }
+    }
+    return result
+}
+
+/** below が above の真下に、行間を空けずに続くか（横書きの行送りは文字の高さより広い） */
+private fun stacked(above: NormRect, below: NormRect): Boolean {
+    val height = minOf(above.bottom - above.top, below.bottom - below.top)
+    val width = maxOf(above.right - above.left, below.right - below.left)
+    val shift = kotlin.math.abs((above.left + above.right) - (below.left + below.right)) / 2
+    val gap = below.top - above.bottom
+    return shift < width / 2 && below.top > above.top + height / 2 &&
+            gap > -height / 2 && gap < height * 0.15f
+}
+
+private fun sideBySide(a: NormRect, b: NormRect): Boolean {
+    val height = minOf(a.bottom - a.top, b.bottom - b.top)
+    val overlap = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+    val gap = maxOf(b.left - a.right, a.left - b.right)
+    val width = minOf(a.right - a.left, b.right - b.left)
+    val shift = kotlin.math.abs((a.left + a.right) - (b.left + b.right)) / 2
+    return overlap > height / 2 && gap < height / 2 && shift > width / 2
+}
 
 class PageText(val glyphs: List<Glyph>) {
 
@@ -20,7 +75,7 @@ class PageText(val glyphs: List<Glyph>) {
         return first..glyphs.indexOfLast { it.box != null }
     }
 
-    /** (x, y) に最も近い文字。行のずれを横のずれより重く見る。 */
+    /** (x, y) に最も近い文字。行（縦書きなら列）からのずれを、行に沿ったずれより重く見る。 */
     fun nearest(x: Float, y: Float): Int? {
         var best: Int? = null
         var bestScore = Float.MAX_VALUE
@@ -28,7 +83,7 @@ class PageText(val glyphs: List<Glyph>) {
             val box = g.box ?: return@forEachIndexed
             val dx = maxOf(box.left - x, 0f, x - box.right)
             val dy = maxOf(box.top - y, 0f, y - box.bottom)
-            val score = dx + dy * LINE_WEIGHT
+            val score = if (g.vertical) dx * LINE_WEIGHT + dy else dx + dy * LINE_WEIGHT
             if (score < bestScore) {
                 best = i
                 bestScore = score
@@ -77,10 +132,19 @@ class PageText(val glyphs: List<Glyph>) {
     fun rectsOf(range: IntRange): List<NormRect> {
         val rects = mutableListOf<NormRect>()
         var line: NormRect? = null
+        var previous: Glyph? = null
         for (i in range) {
-            val box = glyphs[i].box ?: continue
+            val glyph = glyphs[i]
+            val box = glyph.box ?: continue
             val current = line
-            if (current != null && sameLine(current, box)) {
+            val last = previous
+            previous = glyph
+            val continues = current != null && last != null && when {
+                last.vertical && glyph.vertical -> stacked(last.box!!, box)
+                last.vertical || glyph.vertical -> false
+                else -> sameLine(current, box)
+            }
+            if (current != null && continues) {
                 line = NormRect(
                     minOf(current.left, box.left), minOf(current.top, box.top),
                     maxOf(current.right, box.right), maxOf(current.bottom, box.bottom)

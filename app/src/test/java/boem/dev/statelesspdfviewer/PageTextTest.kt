@@ -45,6 +45,38 @@ class PageTextTest {
         assertNull(PageText(emptyList()).allRange())
     }
 
+    /** 幅0.05、高さ0.02の文字を上から詰めて並べ、1文字ずつ改行で区切る（抽出結果と同じ形） */
+    private fun column(text: String, left: Float) = text.flatMapIndexed { i, c ->
+        val top = 0.1f + i * 0.019f
+        listOf(Glyph(c.toString(), NormRect(left, top, left + 0.05f, top + 0.02f)), Glyph("\n", null))
+    }
+
+    private val verticalPage = PageText(joinVerticalRuns(column("abc", 0.7f) + column("def", 0.5f)))
+
+    @Test
+    fun joinsVerticalColumns() {
+        val all = verticalPage.allRange()!!
+        assertEquals("abc\ndef", verticalPage.textOf(all))
+        assertEquals("abc", verticalPage.textOf(verticalPage.wordRange(1)))
+        assertEquals(2, verticalPage.rectsOf(all).size)
+    }
+
+    @Test
+    fun nearestPrefersSameColumn() {
+        // 右の列の下の余白は、右の列の末尾を指す
+        assertEquals("c", verticalPage.glyphs[verticalPage.nearest(0.72f, 0.5f)!!].text)
+    }
+
+    @Test
+    fun keepsHorizontalLines() {
+        // 行末の文字の真下に次の行頭が来ても、横書きはつながない
+        val glyphs = line("ab", 0.1f) + Glyph("\n", null) +
+                line("cd", 0.119f).map { g ->
+                    g.copy(box = g.box!!.copy(left = g.box.left + 0.05f, right = g.box.right + 0.05f))
+                }
+        assertEquals(glyphs, joinVerticalRuns(glyphs))
+    }
+
     private fun assertRect(expected: NormRect, actual: NormRect) {
         assertEquals(expected.left, actual.left, 1e-4f)
         assertEquals(expected.top, actual.top, 1e-4f)
