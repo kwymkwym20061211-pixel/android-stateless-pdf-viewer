@@ -1,18 +1,22 @@
+# 除外用
+!**/.gitkeep
+
+# 作業用
+/tmp/**
+
+# 雑多
 *.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
+**/.gradle
+**/.idea/
+**/.DS_Store
+**/build
 /captures
-.externalNativeBuild
-.cxx
-local.properties
-keystore.properties
+**/.externalNativeBuild
+**/.cxx
+**/local.properties
+**/keystore.properties
 *.jks
-.kotlin/
+**/.kotlin/
+*.pdf
+*.zip
+*.7z
